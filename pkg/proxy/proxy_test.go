@@ -587,3 +587,33 @@ func BenchmarkTrafficFilter_ShouldAllowConnection(b *testing.B) {
 		filter.ShouldAllowConnection(target, "tcp")
 	}
 }
+
+// TestI2PDNSResolver_generateI2PIP_NoCollisions guards against the stateless
+// modulo-hash collision bug (F-10): distinct .i2p names must never map to the
+// same synthetic IP, and the full 198.18.0.0/15 range must be usable.
+func TestI2PDNSResolver_generateI2PIP_NoCollisions(t *testing.T) {
+	resolver := NewI2PDNSResolver("127.0.0.1:5353")
+
+	seen := make(map[string]string)
+	for i := 0; i < 5000; i++ {
+		name := "host" + string(rune('a'+i%26)) + string(rune('a'+(i/26)%26)) + string(rune('a'+(i/676)%26)) + ".i2p"
+		ip := resolver.generateI2PIP(name)
+		if ip == nil {
+			t.Fatalf("nil IP for %s", name)
+		}
+		b := ip.To4()
+		if b == nil || b[0] != 198 || b[1] < 18 || b[1] > 19 {
+			t.Fatalf("IP %v for %s outside 198.18.0.0/15", ip, name)
+		}
+		key := ip.String()
+		if prev, ok := seen[key]; ok && prev != name {
+			t.Fatalf("collision: %s and %s both -> %s", prev, name, key)
+		}
+		seen[key] = name
+	}
+
+	// Determinism: same name -> same IP.
+	if !resolver.generateI2PIP("stable.i2p").Equal(resolver.generateI2PIP("stable.i2p")) {
+		t.Error("generateI2PIP not deterministic for the same name")
+	}
+}

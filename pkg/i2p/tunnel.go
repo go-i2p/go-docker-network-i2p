@@ -426,9 +426,31 @@ func (tm *TunnelManager) validateTunnelConfig(config *TunnelConfig) error {
 		return fmt.Errorf("invalid local port for client tunnel: %d", config.LocalPort)
 	}
 
-	// Apply default options if not specified
+	// Apply defaults field-by-field for any unset (zero) option. Replacing the
+	// whole Options struct when InboundTunnels==0 would discard other explicitly
+	// set fields (e.g. a custom InboundLength with a default tunnel count), so we
+	// only fill in the fields the caller left unset (F-15).
+	defaults := DefaultTunnelOptions()
 	if config.Options.InboundTunnels == 0 {
-		config.Options = DefaultTunnelOptions()
+		config.Options.InboundTunnels = defaults.InboundTunnels
+	}
+	if config.Options.OutboundTunnels == 0 {
+		config.Options.OutboundTunnels = defaults.OutboundTunnels
+	}
+	if config.Options.InboundLength == 0 {
+		config.Options.InboundLength = defaults.InboundLength
+	}
+	if config.Options.OutboundLength == 0 {
+		config.Options.OutboundLength = defaults.OutboundLength
+	}
+	if config.Options.InboundBackups == 0 {
+		config.Options.InboundBackups = defaults.InboundBackups
+	}
+	if config.Options.OutboundBackups == 0 {
+		config.Options.OutboundBackups = defaults.OutboundBackups
+	}
+	if config.Options.CloseIdleTime == 0 {
+		config.Options.CloseIdleTime = defaults.CloseIdleTime
 	}
 
 	return nil

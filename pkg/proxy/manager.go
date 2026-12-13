@@ -196,6 +196,17 @@ func (pm *Manager) GetConfig() *Config {
 	return pm.config
 }
 
+// SetContainerSubnet updates the container subnet used by the traffic
+// interceptor's iptables rules. It must be called before Start so the generated
+// rules use the configured subnet.
+func (pm *Manager) SetContainerSubnet(subnet *net.IPNet) {
+	if subnet == nil {
+		return
+	}
+	pm.config.ContainerSubnet = subnet
+	pm.interceptor.containerSubnet = subnet
+}
+
 // GetTrafficFilter returns the traffic filter for configuration and monitoring.
 func (pm *Manager) GetTrafficFilter() *TrafficFilter {
 	return pm.trafficFilter

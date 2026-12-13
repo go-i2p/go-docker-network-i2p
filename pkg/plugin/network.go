@@ -104,6 +104,14 @@ type NetworkManager struct {
 	// defaultSubnet defines the base subnet for I2P networks
 	defaultSubnet *net.IPNet
 
+	// defaultGateway is the gateway used when a network is created without IPAM
+	// data and no per-network gateway is derived. Empty means "derive from subnet".
+	defaultGateway net.IP
+
+	// defaultNetworkName is the fallback network name when Docker's options do
+	// not carry one.
+	defaultNetworkName string
+
 	// subnetCounter tracks the next third-octet to allocate for auto-assigned subnets
 	subnetCounter uint8
 
@@ -150,6 +158,39 @@ func NewNetworkManager(tunnelMgr *i2p.TunnelManager) (*NetworkManager, error) {
 // This is primarily useful for testing.
 func (nm *NetworkManager) SetIptablesChecker(checker proxy.IptablesChecker) {
 	nm.proxyMgr.SetIptablesChecker(checker)
+}
+
+// SetNetworkDefaults applies operator-configured defaults for the base subnet,
+// gateway and network name. Without this, those configuration values (loaded
+// from env/file/flags) would be validated but never actually used, since the
+// network layer otherwise hardcodes 172.20.0.0/16 (F-14). Must be called before
+// any network is created.
+func (nm *NetworkManager) SetNetworkDefaults(subnetCIDR, gateway, networkName string) error {
+	nm.mutex.Lock()
+	defer nm.mutex.Unlock()
+
+	if networkName != "" {
+		nm.defaultNetworkName = networkName
+	}
+
+	if subnetCIDR != "" {
+		_, subnet, err := net.ParseCIDR(subnetCIDR)
+		if err != nil {
+			return fmt.Errorf("invalid IPAM subnet %q: %w", subnetCIDR, err)
+		}
+		nm.defaultSubnet = subnet
+		nm.proxyMgr.SetContainerSubnet(subnet)
+	}
+
+	if gateway != "" {
+		ip := net.ParseIP(gateway)
+		if ip == nil {
+			return fmt.Errorf("invalid gateway %q", gateway)
+		}
+		nm.defaultGateway = ip
+	}
+
+	return nil
 }
 
 // CreateNetwork creates a new I2P network.
@@ -199,10 +240,17 @@ func (nm *NetworkManager) CreateNetwork(networkID string, options map[string]int
 	filterConfig := parseFilterConfig(options)
 	allowlist, blocklist := parseFilterDestinations(options)
 
+	// Determine the network name: prefer Docker's option, then the operator
+	// configured default (F-14).
+	name := getNetworkName(options)
+	if name == "" {
+		name = nm.defaultNetworkName
+	}
+
 	// Create the network
 	network := &I2PNetwork{
 		ID:             networkID,
-		Name:           getNetworkName(options),
+		Name:           name,
 		Subnet:         subnet,
 		Gateway:        gateway,
 		TunnelManager:  tunnelManager,
@@ -669,20 +717,37 @@ func (nm *NetworkManager) allocateNetworkSubnet(ipamData []IPAMData) (*net.IPNet
 		}
 	}
 
-	// No IPAM data provided, allocate successive /24 subnets within the /16 default.
-	// The counter is protected by NetworkManager.mutex held by the caller.
+	// No IPAM data provided: allocate successive /24 subnets within the
+	// configured base subnet (default 172.20.0.0/16). The counter is protected by
+	// NetworkManager.mutex held by the caller.
 	nm.subnetCounter++
 	if nm.subnetCounter == 0 {
 		return nil, nil, fmt.Errorf("subnet address space exhausted (255 auto-allocated networks)")
 	}
+
+	// Derive the /24 base from the first three octets of the configured base
+	// subnet so an operator-configured IPAM_SUBNET (e.g. 10.0.0.0/16) is honored
+	// instead of a hardcoded 172.20.x.0 (F-14).
+	base := nm.defaultSubnet.IP.To4()
+	if base == nil {
+		base = net.IPv4(172, 20, 0, 0).To4()
+	}
 	octet := nm.subnetCounter
 	subnet := &net.IPNet{
-		IP:   net.IPv4(172, 20, octet, 0),
+		IP:   net.IPv4(base[0], base[1], octet, 0),
 		Mask: net.IPv4Mask(255, 255, 255, 0),
 	}
-	gateway := net.IPv4(172, 20, octet, 1)
 
-	return subnet, gateway, nil
+	// Prefer an operator-configured gateway only when it actually falls inside
+	// the allocated /24; otherwise derive the first usable IP. A single configured
+	// gateway cannot apply to every auto-allocated /24, so using it blindly would
+	// place the gateway outside the subnet for most octets.
+	gateway := net.IPv4(base[0], base[1], octet, 1)
+	if nm.defaultGateway != nil && subnet.Contains(nm.defaultGateway) {
+		gateway = nm.defaultGateway
+	}
+
+	return subnet, gateway.To4(), nil
 }
 
 // calculateDefaultGateway calculates the default gateway IP for a subnet.

@@ -133,12 +133,16 @@ func (c *Config) LoadFromEnvironment() error {
 				log.Printf("DEBUG: Applying I2P_SAM_PORT from environment: %d", port)
 			}
 			c.SAM.Port = port
+		} else {
+			c.warnInvalidEnv("I2P_SAM_PORT", portStr)
 		}
 	}
 
 	if timeoutStr := os.Getenv("I2P_SAM_TIMEOUT"); timeoutStr != "" {
 		if timeout, err := time.ParseDuration(timeoutStr); err == nil && timeout > 0 {
 			c.SAM.Timeout = timeout
+		} else {
+			c.warnInvalidEnv("I2P_SAM_TIMEOUT", timeoutStr)
 		}
 	}
 
@@ -150,28 +154,44 @@ func (c *Config) LoadFromEnvironment() error {
 		c.SAM.Password = password
 	}
 
+	// The SAM client (go-sam-go) performs no authentication handshake, so SAM
+	// credentials are parsed for completeness but are not applied to the
+	// connection. Warn so an operator who sets them is not misled into thinking
+	// the SAM bridge is being authenticated (F-13).
+	if c.SAM.Username != "" || c.SAM.Password != "" {
+		log.Printf("WARNING: I2P_SAM_USERNAME/I2P_SAM_PASSWORD are set but the SAM client does not authenticate; they are ignored")
+	}
+
 	// Tunnel defaults
 	if inTunnels := os.Getenv("I2P_INBOUND_TUNNELS"); inTunnels != "" {
 		if val, err := strconv.Atoi(inTunnels); err == nil && val > 0 {
 			c.TunnelDefaults.InboundTunnels = val
+		} else {
+			c.warnInvalidEnv("I2P_INBOUND_TUNNELS", inTunnels)
 		}
 	}
 
 	if outTunnels := os.Getenv("I2P_OUTBOUND_TUNNELS"); outTunnels != "" {
 		if val, err := strconv.Atoi(outTunnels); err == nil && val > 0 {
 			c.TunnelDefaults.OutboundTunnels = val
+		} else {
+			c.warnInvalidEnv("I2P_OUTBOUND_TUNNELS", outTunnels)
 		}
 	}
 
 	if inLength := os.Getenv("I2P_INBOUND_LENGTH"); inLength != "" {
 		if val, err := strconv.Atoi(inLength); err == nil && val > 0 {
 			c.TunnelDefaults.InboundLength = val
+		} else {
+			c.warnInvalidEnv("I2P_INBOUND_LENGTH", inLength)
 		}
 	}
 
 	if outLength := os.Getenv("I2P_OUTBOUND_LENGTH"); outLength != "" {
 		if val, err := strconv.Atoi(outLength); err == nil && val > 0 {
 			c.TunnelDefaults.OutboundLength = val
+		} else {
+			c.warnInvalidEnv("I2P_OUTBOUND_LENGTH", outLength)
 		}
 	}
 
@@ -186,10 +206,20 @@ func (c *Config) LoadFromEnvironment() error {
 	if idleTime := os.Getenv("I2P_CLOSE_IDLE_TIME"); idleTime != "" {
 		if val, err := strconv.Atoi(idleTime); err == nil && val > 0 {
 			c.TunnelDefaults.CloseIdleTime = val
+		} else {
+			c.warnInvalidEnv("I2P_CLOSE_IDLE_TIME", idleTime)
 		}
 	}
 
 	return nil
+}
+
+// warnInvalidEnv logs a warning when an environment variable holds a value that
+// cannot be parsed or is out of range. The invalid value is ignored and the
+// existing (default or previously loaded) value is kept, but the operator is
+// told so a typo does not silently leave an unexpected value in effect (F-17).
+func (c *Config) warnInvalidEnv(name, value string) {
+	log.Printf("WARNING: Ignoring invalid value %q for environment variable %s (keeping current value)", value, name)
 }
 
 // LoadFromFile loads configuration from a JSON file.

@@ -252,11 +252,14 @@ func (p *Plugin) handleJoin(w http.ResponseWriter, r *http.Request) {
 			response.Options = make(map[string]interface{})
 		}
 
-		// Create a map of port -> .b32.i2p address
+		// Create a map of port -> .b32.i2p address. Key by ServiceName so this
+		// matches the key used by handleEndpointInfo (docker inspect); the two
+		// handlers previously used different keys (TunnelName vs ServiceName),
+		// so a client could not correlate the same exposure across Join and
+		// inspect (F-11).
 		serviceAddresses := make(map[string]string)
 		for _, exposure := range endpoint.ServiceExposures {
-			// Use service name and port as key
-			portKey := exposure.TunnelName
+			portKey := exposure.Port.ServiceName
 			serviceAddresses[portKey] = exposure.Destination
 		}
 		response.Options["com.i2p.service.addresses"] = serviceAddresses
@@ -533,13 +536,24 @@ func extractContainerID(sandboxKey string) string {
 
 // parseIPFromByteArray converts a JSON byte array ([]interface{} of float64) to a net.IP.
 // Returns nil if the result is unspecified (0.0.0.0) or cannot be parsed.
+//
+// A valid IP is exactly 4 bytes (IPv4) or 16 bytes (IPv6). Any other length, or
+// an element that is not a number, is rejected rather than silently coerced to a
+// wrong-but-valid address (F-12).
 func parseIPFromByteArray(hostIPBytes []interface{}) net.IP {
+	if len(hostIPBytes) != 4 && len(hostIPBytes) != 16 {
+		return nil
+	}
+
 	ipBytes := make([]byte, len(hostIPBytes))
 	for j, b := range hostIPBytes {
-		if bFloat, ok := b.(float64); ok {
-			ipBytes[j] = byte(bFloat)
+		bFloat, ok := b.(float64)
+		if !ok {
+			return nil
 		}
+		ipBytes[j] = byte(bFloat)
 	}
+
 	parsedIP := net.IP(ipBytes)
 	if parsedIP == nil || parsedIP.IsUnspecified() {
 		return nil

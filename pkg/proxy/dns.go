@@ -5,6 +5,7 @@ import (
 	"log"
 	"net"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/miekg/dns"
@@ -23,6 +24,15 @@ type I2PDNSResolver struct {
 	ctx context.Context
 	// cancel cancels the resolver context
 	cancel context.CancelFunc
+
+	// ipByName / nameByIP give each .i2p name a stable synthetic IP for the
+	// lifetime of the process. A stateless modulo hash could map two distinct
+	// names to the same IP (a collision), which would make the interception layer
+	// route one name's traffic to the other; allocating with linear probing
+	// guarantees uniqueness until the range is exhausted (F-10).
+	ipByName map[string]net.IP
+	nameByIP map[string]string
+	ipMutex  sync.Mutex
 }
 
 // NewI2PDNSResolver creates a new DNS resolver for I2P destinations.
@@ -36,6 +46,8 @@ func NewI2PDNSResolver(listenAddr string) *I2PDNSResolver {
 		listenAddr: listenAddr,
 		ctx:        ctx,
 		cancel:     cancel,
+		ipByName:   make(map[string]net.IP),
+		nameByIP:   make(map[string]string),
 	}
 }
 
@@ -111,12 +123,8 @@ func (r *I2PDNSResolver) handleDNSQuery(w dns.ResponseWriter, req *dns.Msg) {
 //
 // Returns a DNS resource record if the question can be answered, nil otherwise.
 func (r *I2PDNSResolver) resolveQuestion(question dns.Question) dns.RR {
-	name := strings.ToLower(question.Name)
-
-	// Remove trailing dot if present
-	if strings.HasSuffix(name, ".") {
-		name = name[:len(name)-1]
-	}
+	// Normalize: lowercase and strip the trailing FQDN dot.
+	name := strings.TrimSuffix(strings.ToLower(question.Name), ".")
 
 	// Only handle I2P domains
 	if !r.isI2PDomain(name) {
@@ -178,34 +186,62 @@ func (r *I2PDNSResolver) resolveCNAME(domain, originalName string) dns.RR {
 	return nil
 }
 
-// generateI2PIP generates a consistent IP address for an I2P domain.
+// generateI2PIP generates a consistent, collision-free IP address for an I2P
+// domain within 198.18.0.0/15.
 //
-// This ensures the same I2P domain always resolves to the same IP address,
-// which is important for application caching and connection reuse.
+// The same domain always resolves to the same IP for the lifetime of the
+// process (important for application caching and connection reuse). Unlike a
+// stateless modulo hash, allocation is tracked so two distinct domains never
+// receive the same IP: the hash picks a starting slot and linear probing finds
+// the next free one. If the range is exhausted, the hash-derived IP is returned
+// as a best-effort fallback.
 func (r *I2PDNSResolver) generateI2PIP(domain string) net.IP {
-	// Use a simple hash-based approach to generate consistent IPs
-	// in the 198.18.0.0/15 range
+	// 198.18.0.0/15 = 198.18.0.0 .. 198.19.255.255 (131,072 addresses).
+	const baseIP = uint32(0xC6120000)
+	const rangeSize = uint32(131072)
 
-	hash := r.simpleHash(domain)
+	r.ipMutex.Lock()
+	defer r.ipMutex.Unlock()
 
-	// Map hash to 198.18.0.0/15 range (32,768 addresses)
-	// 198.18.0.0 = 0xC6120000
-	baseIP := uint32(0xC6120000)
-	offset := hash % 32768 // 32,768 addresses in /15
+	// Reuse an existing allocation for this domain.
+	if ip, ok := r.ipByName[domain]; ok {
+		return ip
+	}
 
-	ip := baseIP + offset
+	start := r.simpleHash(domain) % rangeSize
+	for probe := uint32(0); probe < rangeSize; probe++ {
+		offset := (start + probe) % rangeSize
+		// Skip the network and broadcast addresses of the /15 block.
+		if offset == 0 || offset == rangeSize-1 {
+			continue
+		}
 
+		ipStr := uint32ToIPv4(baseIP + offset)
+		if _, taken := r.nameByIP[ipStr]; !taken {
+			parsed := net.ParseIP(ipStr)
+			r.ipByName[domain] = parsed
+			r.nameByIP[ipStr] = domain
+			return parsed
+		}
+	}
+
+	// Range exhausted: fall back to the hash-derived IP (collision unavoidable).
+	return net.ParseIP(uint32ToIPv4(baseIP + start))
+}
+
+// uint32ToIPv4 renders a big-endian uint32 as a dotted-quad IPv4 string.
+func uint32ToIPv4(v uint32) string {
 	return net.IPv4(
-		byte((ip>>24)&0xFF),
-		byte((ip>>16)&0xFF),
-		byte((ip>>8)&0xFF),
-		byte(ip&0xFF),
-	)
+		byte((v>>24)&0xFF),
+		byte((v>>16)&0xFF),
+		byte((v>>8)&0xFF),
+		byte(v&0xFF),
+	).To4().String()
 }
 
 // simpleHash computes a simple hash of a string.
 //
-// This is used to generate consistent IP addresses for I2P domains.
+// This is used to pick the initial slot for an I2P domain's synthetic IP.
 func (r *I2PDNSResolver) simpleHash(s string) uint32 {
 	var hash uint32 = 5381
 

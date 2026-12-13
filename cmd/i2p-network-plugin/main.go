@@ -64,6 +64,12 @@ func main() {
 		log.Fatalf("Failed to create plugin: %v", err)
 	}
 
+	// Apply operator-configured network defaults so IPAM_SUBNET / GATEWAY /
+	// NETWORK_NAME actually take effect (F-14).
+	if err := p.SetNetworkDefaults(cfg.Plugin.IPAMSubnet, cfg.Plugin.Gateway, cfg.Plugin.NetworkName); err != nil {
+		log.Fatalf("Invalid network configuration: %v", err)
+	}
+
 	// Set up context with signal handling for graceful shutdown
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

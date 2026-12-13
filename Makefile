@@ -82,7 +82,9 @@ plugin-package: build ## Package as Docker plugin
 	@echo "Creating plugin package..."
 	@mkdir -p $(PLUGIN_DIR)
 	cp $(BUILD_DIR)/$(BINARY_NAME) $(PLUGIN_DIR)/
-	cp plugin.json $(PLUGIN_DIR)/
+	# `docker plugin create` requires the manifest to be named config.json in the
+	# plugin directory; copying plugin.json verbatim makes create fail (F-19).
+	cp plugin.json $(PLUGIN_DIR)/config.json
 	docker plugin create $(PLUGIN_NAME):$(PLUGIN_TAG) $(PLUGIN_DIR)
 
 plugin-install: plugin-package ## Install Docker plugin

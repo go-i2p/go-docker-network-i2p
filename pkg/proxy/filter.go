@@ -71,8 +71,16 @@ type TrafficStats struct {
 	TotalBytesTransferred int64
 	// LastActivity records the timestamp of the last network activity
 	LastActivity time.Time
-	// LogEntries contains recent traffic log entries
-	LogEntries []TrafficLogEntry
+
+	// Log ring buffer for recent traffic log entries. A fixed-size ring avoids
+	// the O(n) slice shift that a "copy off the front" eviction performed on
+	// every event once the buffer was full, which serialized the hot connection
+	// path on stats.mutex (F-18). logRing has capacity == MaxLogEntries; logCount
+	// is the number of valid entries (0..cap); logHead is the next write index.
+	logRing  []TrafficLogEntry
+	logCount int
+	logHead  int
+
 	// mutex protects concurrent access to stats
 	mutex sync.RWMutex
 }
@@ -118,9 +126,46 @@ func NewTrafficFilter(config *FilterConfig) *TrafficFilter {
 		allowlistRegex: make(map[string]*regexp.Regexp),
 		blocklistRegex: make(map[string]*regexp.Regexp),
 		stats: &TrafficStats{
-			LogEntries: make([]TrafficLogEntry, 0, config.MaxLogEntries),
+			logRing: make([]TrafficLogEntry, config.MaxLogEntries),
 		},
 	}
+}
+
+// appendLogLocked adds an entry to the log ring buffer. The caller must hold
+// stats.mutex. When full, the oldest entry is overwritten in O(1).
+func (s *TrafficStats) appendLogLocked(entry TrafficLogEntry) {
+	if cap(s.logRing) == 0 {
+		return
+	}
+	s.logRing[s.logHead] = entry
+	s.logHead = (s.logHead + 1) % cap(s.logRing)
+	if s.logCount < cap(s.logRing) {
+		s.logCount++
+	}
+}
+
+// logsLocked returns the log entries in chronological order (oldest first). The
+// caller must hold stats.mutex.
+func (s *TrafficStats) logsLocked() []TrafficLogEntry {
+	if cap(s.logRing) == 0 {
+		return []TrafficLogEntry{}
+	}
+	out := make([]TrafficLogEntry, s.logCount)
+	start := (s.logHead - s.logCount + cap(s.logRing)) % cap(s.logRing)
+	for i := 0; i < s.logCount; i++ {
+		out[i] = s.logRing[(start+i)%cap(s.logRing)]
+	}
+	return out
+}
+
+// resetLogsLocked clears the log ring buffer. The caller must hold stats.mutex.
+func (s *TrafficStats) resetLogsLocked() {
+	for i := range s.logRing {
+		var zero TrafficLogEntry
+		s.logRing[i] = zero
+	}
+	s.logCount = 0
+	s.logHead = 0
 }
 
 // UpdateConfig updates the filter configuration.
@@ -316,30 +361,31 @@ func (tf *TrafficFilter) GetStats() TrafficStatsSnapshot {
 		NonI2PConnectionsBlocked: tf.stats.NonI2PConnectionsBlocked,
 		TotalBytesTransferred:    tf.stats.TotalBytesTransferred,
 		LastActivity:             tf.stats.LastActivity,
-		LogEntries:               make([]TrafficLogEntry, len(tf.stats.LogEntries)),
+		LogEntries:               tf.stats.logsLocked(),
 	}
 
-	copy(snapshot.LogEntries, tf.stats.LogEntries)
 	return snapshot
 }
 
-// GetRecentLogs returns recent traffic log entries.
+// GetRecentLogs returns recent traffic log entries (most recent last).
 func (tf *TrafficFilter) GetRecentLogs(limit int) []TrafficLogEntry {
 	tf.stats.mutex.RLock()
 	defer tf.stats.mutex.RUnlock()
 
-	if limit <= 0 || limit > len(tf.stats.LogEntries) {
-		limit = len(tf.stats.LogEntries)
+	all := tf.stats.logsLocked()
+
+	if limit <= 0 || limit > len(all) {
+		limit = len(all)
 	}
 
-	// Return the most recent entries
-	start := len(tf.stats.LogEntries) - limit
+	// Return the most recent entries.
+	start := len(all) - limit
 	if start < 0 {
 		start = 0
 	}
 
 	logs := make([]TrafficLogEntry, limit)
-	copy(logs, tf.stats.LogEntries[start:])
+	copy(logs, all[start:])
 	return logs
 }
 
@@ -353,7 +399,7 @@ func (tf *TrafficFilter) ClearStats() {
 	tf.stats.NonI2PConnectionsBlocked = 0
 	tf.stats.TotalBytesTransferred = 0
 	tf.stats.LastActivity = time.Time{}
-	tf.stats.LogEntries = make([]TrafficLogEntry, 0)
+	tf.stats.resetLogsLocked()
 
 	// Create log entry directly without using logTrafficEvent to avoid deadlock
 	logEntry := TrafficLogEntry{
@@ -365,7 +411,7 @@ func (tf *TrafficFilter) ClearStats() {
 		Reason:           "Statistics cleared",
 		BytesTransferred: 0,
 	}
-	tf.stats.LogEntries = append(tf.stats.LogEntries, logEntry)
+	tf.stats.appendLogLocked(logEntry)
 } // GetAllowlist returns a copy of the current allowlist
 
 func (tf *TrafficFilter) GetAllowlist() []string {
@@ -497,16 +543,10 @@ func (tf *TrafficFilter) logTrafficEvent(action, protocol, source, destination, 
 		BytesTransferred: bytes,
 	}
 
-	// Add to stats log entries
+	// Add to the stats log ring buffer (O(1) eviction of the oldest entry when
+	// full, instead of an O(n) slice shift).
 	tf.stats.mutex.Lock()
-	tf.stats.LogEntries = append(tf.stats.LogEntries, entry)
-
-	// Limit log entries to prevent memory growth
-	if len(tf.stats.LogEntries) > tf.config.MaxLogEntries {
-		// Remove oldest entries
-		copy(tf.stats.LogEntries, tf.stats.LogEntries[1:])
-		tf.stats.LogEntries = tf.stats.LogEntries[:tf.config.MaxLogEntries]
-	}
+	tf.stats.appendLogLocked(entry)
 	tf.stats.mutex.Unlock()
 
 	// Log to system logger

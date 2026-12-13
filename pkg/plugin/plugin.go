@@ -64,6 +64,12 @@ func (p *Plugin) SetIptablesChecker(checker proxy.IptablesChecker) {
 	p.networkMgr.SetIptablesChecker(checker)
 }
 
+// SetNetworkDefaults applies operator-configured network defaults (base subnet,
+// gateway, network name) to the network manager. Call before Start.
+func (p *Plugin) SetNetworkDefaults(subnetCIDR, gateway, networkName string) error {
+	return p.networkMgr.SetNetworkDefaults(subnetCIDR, gateway, networkName)
+}
+
 // Start begins the plugin operation, listening for Docker daemon requests.
 //
 // This method sets up the Unix socket listener and HTTP server to handle

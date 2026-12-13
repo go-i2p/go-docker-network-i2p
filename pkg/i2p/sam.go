@@ -84,6 +84,15 @@ func (c *SAMClient) Connect(ctx context.Context) error {
 
 	select {
 	case <-connectCtx.Done():
+		// The dial goroutine may still complete and open a connection after we
+		// give up. Drain the buffered result and close any late-arriving SAM so
+		// the connection (and goroutine) does not leak (F-07).
+		go func() {
+			res := <-ch
+			if res.sam != nil {
+				res.sam.Close()
+			}
+		}()
 		return fmt.Errorf("SAM bridge connection timed out after %v: %w", c.config.Timeout, connectCtx.Err())
 	case result := <-ch:
 		if result.err != nil {

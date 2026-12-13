@@ -477,19 +477,6 @@ func (sem *ExposureManager) isPortConfigured(port int, exposureType ExposureType
 	return false
 }
 
-// isPortConfiguredAny checks if a port is configured with any exposure type.
-//
-// This is used for strict priority enforcement where any configuration
-// of a port (regardless of exposure type) blocks further auto-detection.
-func (sem *ExposureManager) isPortConfiguredAny(port int, configuredPorts []ExposedPort) bool {
-	for _, p := range configuredPorts {
-		if p.ContainerPort == port {
-			return true
-		}
-	}
-	return false
-}
-
 // createIPExposure creates an IP-based service exposure.
 //
 // This creates a direct IP:port exposure without I2P tunneling. The service

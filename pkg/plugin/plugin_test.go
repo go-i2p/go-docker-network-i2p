@@ -650,3 +650,37 @@ func TestMultipleEndpointsOnNetwork(t *testing.T) {
 	w = httptest.NewRecorder()
 	plugin.handleDeleteNetwork(w, deleteNetworkReq)
 }
+
+// TestParseIPFromByteArray guards against the mis-sized net.IP bug (F-12): only
+// exactly 4 (IPv4) or 16 (IPv6) numeric bytes are accepted; other lengths and
+// non-numeric elements are rejected rather than coerced to a wrong address.
+func TestParseIPFromByteArray(t *testing.T) {
+	num := func(v ...float64) []interface{} {
+		out := make([]interface{}, len(v))
+		for i, x := range v {
+			out[i] = x
+		}
+		return out
+	}
+
+	// Valid IPv4.
+	if ip := parseIPFromByteArray(num(127, 0, 0, 1)); ip == nil || ip.String() != "127.0.0.1" {
+		t.Errorf("expected 127.0.0.1, got %v", ip)
+	}
+	// Unspecified IPv4 -> nil.
+	if ip := parseIPFromByteArray(num(0, 0, 0, 0)); ip != nil {
+		t.Errorf("expected nil for 0.0.0.0, got %v", ip)
+	}
+	// Wrong length (3) -> nil.
+	if ip := parseIPFromByteArray(num(127, 0, 0)); ip != nil {
+		t.Errorf("expected nil for 3-byte input, got %v", ip)
+	}
+	// Wrong length (5) -> nil.
+	if ip := parseIPFromByteArray(num(127, 0, 0, 1, 2)); ip != nil {
+		t.Errorf("expected nil for 5-byte input, got %v", ip)
+	}
+	// Non-numeric element -> nil.
+	if ip := parseIPFromByteArray([]interface{}{float64(127), "x", float64(0), float64(1)}); ip != nil {
+		t.Errorf("expected nil for non-numeric element, got %v", ip)
+	}
+}
