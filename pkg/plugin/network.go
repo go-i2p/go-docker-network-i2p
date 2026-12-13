@@ -257,6 +257,13 @@ func (nm *NetworkManager) DeleteNetwork(networkID string) error {
 	nm.mutex.Lock()
 	defer nm.mutex.Unlock()
 
+	return nm.deleteNetworkLocked(networkID)
+}
+
+// deleteNetworkLocked deletes a network and cleans up its resources. The caller
+// must hold nm.mutex. It is split out so Shutdown can delete every network
+// without re-acquiring the (non-reentrant) nm.mutex.
+func (nm *NetworkManager) deleteNetworkLocked(networkID string) error {
 	// Validate network ID
 	if networkID == "" {
 		return fmt.Errorf("network ID cannot be empty")
@@ -269,6 +276,19 @@ func (nm *NetworkManager) DeleteNetwork(networkID string) error {
 
 	log.Printf("Deleting I2P network %s", networkID)
 
+	// Collect the container IDs owned by this network before endpoints are torn
+	// down, so we can scope the shared TunnelManager teardown to just this
+	// network's tunnels (F-08). The TunnelManager is shared across all networks,
+	// so a global DestroyAllTunnels would tear down other networks' tunnels.
+	containerIDs := make([]string, 0, len(network.Endpoints))
+	seen := make(map[string]bool)
+	for _, ep := range network.Endpoints {
+		if ep != nil && ep.ContainerID != "" && !seen[ep.ContainerID] {
+			seen[ep.ContainerID] = true
+			containerIDs = append(containerIDs, ep.ContainerID)
+		}
+	}
+
 	// Clean up all endpoints first
 	network.mutex.Lock()
 	for endpointID := range network.Endpoints {
@@ -278,9 +298,11 @@ func (nm *NetworkManager) DeleteNetwork(networkID string) error {
 	}
 	network.mutex.Unlock()
 
-	// Clean up all I2P tunnels
-	if err := network.TunnelManager.DestroyAllTunnels(); err != nil {
-		log.Printf("Warning: Failed to destroy all tunnels: %v", err)
+	// Clean up I2P tunnels belonging to this network's containers only.
+	if len(containerIDs) > 0 {
+		if err := network.TunnelManager.DestroyTunnelsForContainers(containerIDs); err != nil {
+			log.Printf("Warning: Failed to destroy tunnels for network %s: %v", networkID, err)
+		}
 	}
 
 	// Remove network from manager
@@ -914,9 +936,16 @@ func (nm *NetworkManager) Shutdown() error {
 		log.Printf("Warning: Failed to shutdown service exposure manager: %v", err)
 	}
 
-	// Clean up all networks
+	// Clean up all networks. Use the lock-free helper because we already hold
+	// nm.mutex; calling the exported DeleteNetwork would re-acquire it and
+	// deadlock (F-01). Snapshot the IDs first (without re-locking) because
+	// deleteNetworkLocked mutates the map we are iterating.
+	networkIDs := make([]string, 0, len(nm.networks))
 	for networkID := range nm.networks {
-		if err := nm.DeleteNetwork(networkID); err != nil {
+		networkIDs = append(networkIDs, networkID)
+	}
+	for _, networkID := range networkIDs {
+		if err := nm.deleteNetworkLocked(networkID); err != nil {
 			log.Printf("Warning: Failed to delete network %s during shutdown: %v", networkID, err)
 		}
 	}

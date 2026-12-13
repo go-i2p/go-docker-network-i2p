@@ -379,10 +379,13 @@ func (p *Plugin) handleProgramExternalConnectivity(w http.ResponseWriter, r *htt
 		return
 	}
 
-	// Get endpoint
-	endpoint, ok := network.Endpoints[req.EndpointID]
-	if !ok {
-		log.Printf("Endpoint %s not found in network %s", req.EndpointID, req.NetworkID)
+	// Get endpoint. Use the manager's GetEndpoint, which takes nm.mutex, instead
+	// of reading network.Endpoints directly: that map is mutated under nm.mutex by
+	// CreateEndpoint/JoinEndpoint/DeleteEndpoint, so an unlocked read here races
+	// with those writes (F-06).
+	endpoint, err := p.networkMgr.GetEndpoint(req.NetworkID, req.EndpointID)
+	if err != nil {
+		log.Printf("Endpoint %s not found in network %s: %v", req.EndpointID, req.NetworkID, err)
 		p.writeJSONResponse(w, ErrorResponse{Err: fmt.Sprintf("endpoint %s not found", req.EndpointID)})
 		return
 	}
@@ -472,9 +475,14 @@ func (p *Plugin) handleProgramExternalConnectivity(w http.ResponseWriter, r *htt
 		log.Printf("Successfully created port mapping: %s:%d -> %s:%d (%s)",
 			hostIP, hostPort, endpoint.IPAddress.String(), containerPort, protocol)
 
-		// Store the exposures in the endpoint
+		// Store the exposures in the endpoint. Guard the append with
+		// network.mutex: handleEndpointInfo reads ServiceExposures under the same
+		// lock, and concurrent CNM calls could otherwise race on the slice
+		// (F-06).
 		if len(exposures) > 0 {
+			network.mutex.Lock()
 			endpoint.ServiceExposures = append(endpoint.ServiceExposures, exposures[0])
+			network.mutex.Unlock()
 		}
 	}
 

@@ -780,8 +780,12 @@ func (sem *ExposureManager) ExposeServices(containerID, networkID string, contai
 			port.ExposureType, exposure.TunnelName, containerID, exposure.Destination)
 	}
 
-	// Store exposures for this container
-	sem.exposures[containerID] = exposures
+	// Store exposures for this container. Append to any exposures already tracked
+	// for this container rather than overwriting them: a later call (e.g. a -p
+	// port mapping programmed via ProgramExternalConnectivity after Join) must not
+	// drop the tracking of earlier exposures, or their tunnels/forwarders would be
+	// orphaned and never cleaned up (F-09).
+	sem.exposures[containerID] = append(sem.exposures[containerID], exposures...)
 
 	log.Printf("Successfully exposed %d services for container %s", len(exposures), containerID)
 	return exposures, nil
@@ -881,6 +885,13 @@ func (sem *ExposureManager) CleanupServices(containerID string) error {
 	sem.mutex.Lock()
 	defer sem.mutex.Unlock()
 
+	return sem.cleanupServicesLocked(containerID)
+}
+
+// cleanupServicesLocked cleans up a container's exposures. The caller must hold
+// sem.mutex. Split out so Shutdown can clean up every container without
+// re-acquiring the (non-reentrant) sem.mutex (F-02).
+func (sem *ExposureManager) cleanupServicesLocked(containerID string) error {
 	exposures, exists := sem.exposures[containerID]
 	if !exists {
 		return nil // Nothing to clean up
@@ -926,9 +937,16 @@ func (sem *ExposureManager) Shutdown() error {
 
 	var errors []string
 
-	// Clean up all exposures
+	// Snapshot container IDs before cleaning up: cleanupServicesLocked deletes
+	// from the map we are iterating.
+	containerIDs := make([]string, 0, len(sem.exposures))
 	for containerID := range sem.exposures {
-		if err := sem.CleanupServices(containerID); err != nil {
+		containerIDs = append(containerIDs, containerID)
+	}
+
+	// Clean up all exposures
+	for _, containerID := range containerIDs {
+		if err := sem.cleanupServicesLocked(containerID); err != nil {
 			errors = append(errors, fmt.Sprintf("failed to cleanup services for container %s: %v", containerID, err))
 		}
 	}

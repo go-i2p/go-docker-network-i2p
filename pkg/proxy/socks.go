@@ -7,6 +7,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-i2p/go-docker-network-i2p/pkg/i2p"
@@ -29,6 +30,9 @@ type SOCKSProxy struct {
 	ctx context.Context
 	// cancel cancels the proxy context
 	cancel context.CancelFunc
+	// connCounter assigns a unique id to each accepted connection so per-connection
+	// I2P tunnels get unique names (F-04).
+	connCounter uint64
 }
 
 // NewSOCKSProxy creates a new SOCKS5 proxy that routes traffic through I2P.
@@ -126,17 +130,27 @@ func (s *SOCKSProxy) handleConnection(conn net.Conn) {
 	}
 
 	// Establish I2P connection
-	i2pConn, err := s.connectToI2P(target)
+	connID := atomic.AddUint64(&s.connCounter, 1)
+	i2pConn, cleanupTunnel, err := s.connectToI2P(target, connID)
 	if err != nil {
 		s.sendSOCKS5Error(conn, 0x04) // Host unreachable
 		return
 	}
 	defer i2pConn.Close()
+	// Destroy the per-connection tunnel when the connection ends so tunnels do
+	// not accumulate in the shared TunnelManager (F-04).
+	defer cleanupTunnel()
 
 	// Send success response
 	if err := s.sendSOCKS5Success(conn); err != nil {
 		return
 	}
+
+	// Clear the handshake deadline before relaying. The 30s deadline set at the
+	// start of handleConnection only bounds the SOCKS handshake; leaving it in
+	// place would tear down any I2P session that stays open longer than 30s
+	// during the (potentially long-lived) bidirectional relay below (F-05).
+	conn.SetDeadline(time.Time{})
 
 	// Get client address for logging
 	clientAddr := conn.RemoteAddr().String()
@@ -268,20 +282,24 @@ func (s *SOCKSProxy) isI2PDestination(target string) bool {
 //
 // This method creates an I2P client tunnel and dials the destination
 // directly through the SAM streaming session.
-func (s *SOCKSProxy) connectToI2P(target string) (net.Conn, error) {
+func (s *SOCKSProxy) connectToI2P(target string, connID uint64) (net.Conn, func(), error) {
+	noop := func() {}
+
 	host, portStr, err := net.SplitHostPort(target)
 	if err != nil {
-		return nil, fmt.Errorf("invalid target format: %w", err)
+		return nil, noop, fmt.Errorf("invalid target format: %w", err)
 	}
 
 	port, err := strconv.Atoi(portStr)
 	if err != nil {
-		return nil, fmt.Errorf("invalid port: %w", err)
+		return nil, noop, fmt.Errorf("invalid port: %w", err)
 	}
 
-	// Create I2P client tunnel configuration
+	// Create I2P client tunnel configuration. The name is unique per connection
+	// (connID) so concurrent/repeat connections to the same destination do not
+	// collide on the shared TunnelManager's name-keyed map (F-04).
 	tunnelConfig := &i2p.TunnelConfig{
-		Name:        fmt.Sprintf("client-%s-%d", host, port),
+		Name:        fmt.Sprintf("client-%s-%d-%d", host, port, connID),
 		ContainerID: "proxy-session",
 		Type:        i2p.TunnelTypeClient,
 		LocalHost:   "127.0.0.1",
@@ -293,17 +311,24 @@ func (s *SOCKSProxy) connectToI2P(target string) (net.Conn, error) {
 	// Create tunnel
 	tunnel, err := s.tunnelManager.CreateTunnel(tunnelConfig)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create I2P tunnel: %w", err)
+		return nil, noop, fmt.Errorf("failed to create I2P tunnel: %w", err)
 	}
 
 	// Dial the destination directly through the SAM stream session
 	conn, err := tunnel.Dial(host)
 	if err != nil {
 		s.tunnelManager.DestroyTunnel(tunnel.GetConfig().Name)
-		return nil, fmt.Errorf("failed to connect through I2P tunnel: %w", err)
+		return nil, noop, fmt.Errorf("failed to connect through I2P tunnel: %w", err)
 	}
 
-	return conn, nil
+	// Return a cleanup func that destroys the tunnel when the connection ends,
+	// preventing tunnels from accumulating in the shared TunnelManager (F-04).
+	cleanup := func() {
+		// Tunnel may already be gone (e.g. manager torn down); ignore the error.
+		_ = s.tunnelManager.DestroyTunnel(tunnel.GetConfig().Name)
+	}
+
+	return conn, cleanup, nil
 }
 
 // sendSOCKS5Error sends a SOCKS5 error response.
