@@ -38,7 +38,7 @@ docker run -d \
   --network host \
   -v /run/docker/plugins:/run/docker/plugins \
   -v /var/lib/i2p-network-plugin:/var/lib/i2p-network-plugin \
-  golovers/i2p-network-plugin:latest
+  go-i2p/i2p-network-plugin:latest
 ```
 
 **Note**: The container requires:

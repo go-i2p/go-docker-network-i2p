@@ -25,7 +25,7 @@ PLUGIN_TAG := latest
 PLUGIN_DIR := ./plugin
 
 # Docker image variables
-DOCKER_IMAGE := golovers/i2p-network-plugin
+DOCKER_IMAGE := go-i2p/i2p-network-plugin
 DOCKER_TAG := $(VERSION)
 DOCKER_LATEST := $(DOCKER_IMAGE):latest
 
