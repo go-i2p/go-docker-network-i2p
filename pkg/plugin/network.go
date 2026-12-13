@@ -289,6 +289,15 @@ func (nm *NetworkManager) deleteNetworkLocked(networkID string) error {
 		}
 	}
 
+	// Clean up I2P tunnels belonging to this network's containers only, before
+	// endpoints (and their container sessions) are torn down, so sub-sessions are
+	// closed while their primary session is still alive.
+	if len(containerIDs) > 0 {
+		if err := network.TunnelManager.DestroyTunnelsForContainers(containerIDs); err != nil {
+			log.Printf("Warning: Failed to destroy tunnels for network %s: %v", networkID, err)
+		}
+	}
+
 	// Clean up all endpoints first
 	network.mutex.Lock()
 	for endpointID := range network.Endpoints {
@@ -297,13 +306,6 @@ func (nm *NetworkManager) deleteNetworkLocked(networkID string) error {
 		}
 	}
 	network.mutex.Unlock()
-
-	// Clean up I2P tunnels belonging to this network's containers only.
-	if len(containerIDs) > 0 {
-		if err := network.TunnelManager.DestroyTunnelsForContainers(containerIDs); err != nil {
-			log.Printf("Warning: Failed to destroy tunnels for network %s: %v", networkID, err)
-		}
-	}
 
 	// Remove network from manager
 	delete(nm.networks, networkID)

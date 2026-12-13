@@ -686,3 +686,43 @@ func TestNetworkCreationWithExposureConfig(t *testing.T) {
 		}
 	}
 }
+
+// TestNetworkManager_ShutdownNoDeadlock guards against the re-entrant-mutex
+// deadlock in Shutdown (F-01): Shutdown held nm.mutex and then called the
+// exported DeleteNetwork, which re-acquired nm.mutex. A network is injected
+// directly (no live SAM / iptables needed) so the cleanup loop actually runs,
+// and a timeout guard turns a deadlock into a test failure instead of a hang.
+func TestNetworkManager_ShutdownNoDeadlock(t *testing.T) {
+	// A TunnelManager backed by a (non-connected) SAM client is enough: the
+	// injected network has no endpoints, so no tunnel/session teardown occurs.
+	samClient, err := i2p.NewSAMClient(i2p.DefaultSAMConfig())
+	if err != nil {
+		t.Fatalf("Failed to create SAM client: %v", err)
+	}
+	tunnelMgr := i2p.NewTunnelManager(samClient)
+
+	nm, err := NewNetworkManager(tunnelMgr)
+	if err != nil {
+		t.Fatalf("Failed to create network manager: %v", err)
+	}
+
+	// Inject a network directly so Shutdown's delete loop has something to do.
+	nm.networks["net-deadlock"] = &I2PNetwork{
+		ID:            "net-deadlock",
+		TunnelManager: tunnelMgr,
+		Endpoints:     map[string]*I2PEndpoint{},
+	}
+
+	done := make(chan struct{})
+	go func() {
+		nm.Shutdown()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		// Shutdown returned without deadlocking.
+	case <-time.After(10 * time.Second):
+		t.Fatal("NetworkManager.Shutdown deadlocked (did not return within 10s)")
+	}
+}

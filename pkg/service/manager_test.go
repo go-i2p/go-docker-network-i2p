@@ -6,6 +6,7 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-i2p/go-docker-network-i2p/pkg/i2p"
 )
@@ -1755,5 +1756,41 @@ func TestTCPAndUDPMixedForwarding(t *testing.T) {
 		if exp.Forwarder != nil {
 			exp.Forwarder.Stop()
 		}
+	}
+}
+
+// TestShutdownWithActiveExposures guards against the re-entrant-mutex deadlock
+// in Shutdown (F-02): Shutdown held sem.mutex and then called CleanupServices,
+// which re-acquired sem.mutex. The pre-existing TestShutdown only passed because
+// it ran with zero exposures, so the loop body (and the deadlock) never ran.
+// This test injects an exposure so the cleanup loop actually executes, and
+// guards with a timeout so a deadlock fails the test instead of hanging.
+func TestShutdownWithActiveExposures(t *testing.T) {
+	samClient, err := i2p.NewSAMClient(i2p.DefaultSAMConfig())
+	if err != nil {
+		t.Fatalf("Failed to create SAM client: %v", err)
+	}
+	tunnelMgr := i2p.NewTunnelManager(samClient)
+	manager, err := NewExposureManager(tunnelMgr)
+	if err != nil {
+		t.Fatalf("Failed to create exposure manager: %v", err)
+	}
+
+	// Inject a tracked exposure with nil Tunnel/Forwarder so the cleanup loop
+	// body runs without needing a live SAM tunnel.
+	manager.exposures["container-deadlock"] = []*Exposure{
+		{ContainerID: "container-deadlock", TunnelName: "noop", Tunnel: nil, Forwarder: nil},
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- manager.Shutdown() }()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("Expected no error during shutdown, got: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Shutdown deadlocked (did not return within 10s)")
 	}
 }
