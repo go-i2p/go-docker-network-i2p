@@ -24,7 +24,7 @@ telnet localhost 7656
 docker network ls | grep i2p
 
 # 3. Check plugin logs
-sudo journalctl -u i2p-network-plugin -n 50
+sudo journalctl -u go-docker-network-i2p -n 50
 
 # 4. Test plugin connectivity
 docker network create --driver=i2p test-network
@@ -50,7 +50,7 @@ Error response from daemon: network plugin "i2p" not found
 1. **Check if plugin is running:**
    ```bash
    # Check plugin process
-   ps aux | grep i2p-network-plugin
+   ps aux | grep go-docker-network-i2p
    
    # Check plugin socket
    ls -la /run/docker/plugins/i2p*.sock
@@ -59,13 +59,13 @@ Error response from daemon: network plugin "i2p" not found
 2. **Start the plugin manually:**
    ```bash
    # Start with debug logging
-   sudo ./bin/i2p-network-plugin -sock /run/docker/plugins/i2p-network.sock -debug
+   sudo ./bin/go-docker-network-i2p -sock /run/docker/plugins/i2p-network.sock -debug
    ```
 
 3. **Install as systemd service:**
    ```bash
    # Create systemd unit file
-   sudo tee /etc/systemd/system/i2p-network-plugin.service > /dev/null <<EOF
+   sudo tee /etc/systemd/system/go-docker-network-i2p.service > /dev/null <<EOF
    [Unit]
    Description=I2P Docker Network Plugin
    After=docker.service
@@ -73,7 +73,7 @@ Error response from daemon: network plugin "i2p" not found
    
    [Service]
    Type=simple
-   ExecStart=/usr/local/bin/i2p-network-plugin -sock /run/docker/plugins/i2p-network.sock
+   ExecStart=/usr/local/bin/go-docker-network-i2p -sock /run/docker/plugins/i2p-network.sock
    Restart=always
    User=root
    Group=root
@@ -84,8 +84,8 @@ Error response from daemon: network plugin "i2p" not found
    
    # Enable and start service
    sudo systemctl daemon-reload
-   sudo systemctl enable i2p-network-plugin
-   sudo systemctl start i2p-network-plugin
+   sudo systemctl enable go-docker-network-i2p
+   sudo systemctl start go-docker-network-i2p
    ```
 
 ### Issue 2: I2P Router Connection Failed
@@ -161,10 +161,10 @@ Error response from daemon: failed to create network: I2P connectivity check fai
 1. **Check traffic filtering:**
    ```bash
    # View recent traffic logs
-   sudo journalctl -u i2p-network-plugin | grep "TRAFFIC" | tail -20
+   sudo journalctl -u go-docker-network-i2p | grep "TRAFFIC" | tail -20
    
    # Look for BLOCK messages
-   sudo journalctl -u i2p-network-plugin | grep "TRAFFIC BLOCK"
+   sudo journalctl -u go-docker-network-i2p | grep "TRAFFIC BLOCK"
    ```
 
 2. **Test DNS resolution:**
@@ -227,7 +227,7 @@ exec: "iptables": executable file not found in $PATH
 2. **Run plugin with sufficient privileges:**
    ```bash
    # Run as root
-   sudo ./bin/i2p-network-plugin
+   sudo ./bin/go-docker-network-i2p
    
    # Add user to docker group
    sudo usermod -aG docker $USER
@@ -286,10 +286,10 @@ exec: "iptables": executable file not found in $PATH
 3. **Check service exposure logs:**
    ```bash
    # Look for service exposure messages
-   sudo journalctl -u i2p-network-plugin | grep "Service exposed"
+   sudo journalctl -u go-docker-network-i2p | grep "Service exposed"
    
    # Check for tunnel creation
-   sudo journalctl -u i2p-network-plugin | grep "Creating server tunnel"
+   sudo journalctl -u go-docker-network-i2p | grep "Creating server tunnel"
    ```
 
 4. **Test tunnel functionality:**
@@ -307,17 +307,17 @@ exec: "iptables": executable file not found in $PATH
 
 ```bash
 # Check plugin service status
-sudo systemctl status i2p-network-plugin
+sudo systemctl status go-docker-network-i2p
 
 # View plugin logs with timestamps
-sudo journalctl -u i2p-network-plugin -f --since "1 hour ago"
+sudo journalctl -u go-docker-network-i2p -f --since "1 hour ago"
 
 # Check plugin socket permissions
 ls -la /run/docker/plugins/i2p*.sock
 
 # Test plugin binary
-./bin/i2p-network-plugin -version
-./bin/i2p-network-plugin -help
+./bin/go-docker-network-i2p -version
+./bin/go-docker-network-i2p -help
 ```
 
 ### Network Analysis
@@ -377,20 +377,20 @@ curl -s http://127.0.0.1:7657/index.jsp | grep -E "(Status|Uptime)"
 1. **Plugin Debug Mode:**
    ```bash
    # Start plugin with debug logging
-   ./bin/i2p-network-plugin -debug
+   ./bin/go-docker-network-i2p -debug
    
    # Or use environment variable
    export DEBUG=true
-   ./bin/i2p-network-plugin
+   ./bin/go-docker-network-i2p
    ```
 
 2. **Increase Log Verbosity:**
    ```bash
    # Monitor all plugin activity
-   sudo journalctl -u i2p-network-plugin -f -o cat
+   sudo journalctl -u go-docker-network-i2p -f -o cat
    
    # Filter specific events
-   sudo journalctl -u i2p-network-plugin | grep -E "(ERROR|WARN|FAIL)"
+   sudo journalctl -u go-docker-network-i2p | grep -E "(ERROR|WARN|FAIL)"
    ```
 
 ### Network Traffic Analysis
@@ -398,10 +398,10 @@ curl -s http://127.0.0.1:7657/index.jsp | grep -E "(Status|Uptime)"
 1. **Monitor Traffic Filtering:**
    ```bash
    # Watch traffic decisions in real-time
-   sudo journalctl -u i2p-network-plugin -f | grep "TRAFFIC"
+   sudo journalctl -u go-docker-network-i2p -f | grep "TRAFFIC"
    
    # Analyze blocked connections
-   sudo journalctl -u i2p-network-plugin | grep "TRAFFIC BLOCK" | \
+   sudo journalctl -u go-docker-network-i2p | grep "TRAFFIC BLOCK" | \
      awk '{print $NF}' | sort | uniq -c | sort -nr
    ```
 
@@ -433,10 +433,10 @@ curl -s http://127.0.0.1:7657/index.jsp | grep -E "(Status|Uptime)"
 2. **Monitor SAM Sessions:**
    ```bash
    # Check active sessions
-   sudo journalctl -u i2p-network-plugin | grep "Successfully created primary session"
+   sudo journalctl -u go-docker-network-i2p | grep "Successfully created primary session"
    
    # Look for session errors
-   sudo journalctl -u i2p-network-plugin | grep -E "(session.*error|SESSION.*RESULT)"
+   sudo journalctl -u go-docker-network-i2p | grep -E "(session.*error|SESSION.*RESULT)"
    ```
 
 ## Performance Issues
@@ -488,7 +488,7 @@ curl -s http://127.0.0.1:7657/index.jsp | grep -E "(Status|Uptime)"
 1. **Monitor memory usage:**
    ```bash
    # Check plugin memory usage
-   ps aux | grep i2p-network-plugin
+   ps aux | grep go-docker-network-i2p
    
    # Monitor Docker memory usage
    docker stats --no-stream
@@ -551,7 +551,7 @@ curl -s http://127.0.0.1:7657/index.jsp | grep -E "(Status|Uptime)"
 3. **Monitor for unauthorized traffic:**
    ```bash
    # Watch for blocked connections
-   sudo journalctl -u i2p-network-plugin -f | grep "TRAFFIC BLOCK"
+   sudo journalctl -u go-docker-network-i2p -f | grep "TRAFFIC BLOCK"
    
    # Check iptables rules
    sudo iptables -t nat -L I2P_REDIRECT -n -v
@@ -599,7 +599,7 @@ When reporting issues, include:
    cat /etc/os-release
    
    # Plugin version
-   ./bin/i2p-network-plugin -version
+   ./bin/go-docker-network-i2p -version
    ```
 
 2. **Configuration:**
@@ -614,7 +614,7 @@ When reporting issues, include:
 3. **Logs:**
    ```bash
    # Plugin logs (last 100 lines)
-   sudo journalctl -u i2p-network-plugin -n 100
+   sudo journalctl -u go-docker-network-i2p -n 100
    
    # Docker daemon logs
    sudo journalctl -u docker -n 50

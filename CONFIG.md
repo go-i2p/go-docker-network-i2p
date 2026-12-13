@@ -43,13 +43,13 @@ The plugin daemon accepts the following command-line flags:
 
 ```bash
 # Start plugin with custom socket path
-./i2p-network-plugin -sock /var/run/docker/plugins/custom.sock
+./go-docker-network-i2p -sock /var/run/docker/plugins/custom.sock
 
 # Enable debug logging
-./i2p-network-plugin -debug
+./go-docker-network-i2p -debug
 
 # Show version information
-./i2p-network-plugin -version
+./go-docker-network-i2p -version
 ```
 
 ## Environment Variables
@@ -116,7 +116,7 @@ export I2P_OUTBOUND_LENGTH="5"
 export I2P_ENCRYPT_LEASESET="true"
 
 # Start plugin with environment configuration
-./i2p-network-plugin
+./go-docker-network-i2p
 ```
 
 ## Configuration File
@@ -275,9 +275,9 @@ Container labels provide per-port exposure configuration:
 **Validation**: Invalid IP addresses in exposure labels will cause the port to not be exposed (fail-safe behavior). Check plugin logs for validation warnings if ports aren't exposed as expected:
 ```bash
 # Check for IP validation errors in plugin logs
-sudo journalctl -u i2p-network-plugin | grep "Invalid target IP"
+sudo journalctl -u go-docker-network-i2p | grep "Invalid target IP"
 # Or if running as container:
-docker logs i2p-network-plugin 2>&1 | grep "Invalid target IP"
+docker logs go-docker-network-i2p 2>&1 | grep "Invalid target IP"
 ```
 
 #### Network-Level Configuration
@@ -435,7 +435,7 @@ export I2P_SAM_HOST="localhost"
 export DEBUG="false"
 
 # Start plugin
-./i2p-network-plugin -sock /tmp/i2p-network.sock
+./go-docker-network-i2p -sock /tmp/i2p-network.sock
 ```
 
 ### Development Setup

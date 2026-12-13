@@ -59,10 +59,10 @@ Before using the I2P Docker Network Plugin, ensure you have:
 
 ```bash
 # Install plugin from Docker Hub (future)
-docker plugin install go-i2p/i2p-network-plugin:latest
+docker plugin install go-i2p/go-docker-network-i2p:latest
 
 # Enable the plugin
-docker plugin enable go-i2p/i2p-network-plugin:latest
+docker plugin enable go-i2p/go-docker-network-i2p:latest
 ```
 
 ### Method 2: Manual Build and Install (Development)
@@ -77,11 +77,11 @@ make build
 
 # Install as Docker plugin (requires plugin manifest)
 sudo mkdir -p /run/docker/plugins
-sudo cp bin/i2p-network-plugin /usr/local/bin/
+sudo cp bin/go-docker-network-i2p /usr/local/bin/
 sudo cp plugin.json /etc/docker/plugins/i2p.json
 
 # Start the plugin daemon
-sudo i2p-network-plugin -sock /run/docker/plugins/i2p-network.sock
+sudo go-docker-network-i2p -sock /run/docker/plugins/i2p-network.sock
 ```
 
 ### Method 3: Development Testing
@@ -91,8 +91,8 @@ sudo i2p-network-plugin -sock /run/docker/plugins/i2p-network.sock
 make build
 
 # Test plugin functionality
-./bin/i2p-network-plugin -version
-./bin/i2p-network-plugin -help
+./bin/go-docker-network-i2p -version
+./bin/go-docker-network-i2p -help
 ```
 
 ## Quick Start
@@ -208,19 +208,19 @@ docker run -d --name database \
 I2P_SAM_HOST=192.168.1.100 \
 I2P_SAM_PORT=7656 \
 I2P_SAM_TIMEOUT=30 \
-./bin/i2p-network-plugin
+./bin/go-docker-network-i2p
 
 # Configure tunnel parameters
 I2P_INBOUND_TUNNELS=3 \
 I2P_OUTBOUND_TUNNELS=3 \
 I2P_INBOUND_LENGTH=3 \
 I2P_OUTBOUND_LENGTH=3 \
-./bin/i2p-network-plugin
+./bin/go-docker-network-i2p
 
 # Enable debugging and detailed logging
 I2P_DEBUG=true \
 I2P_LOG_LEVEL=debug \
-./bin/i2p-network-plugin
+./bin/go-docker-network-i2p
 ```
 
 ### Network-Specific Configuration
@@ -510,14 +510,14 @@ curl -X DELETE http://localhost:8080/api/v1/networks/my-network/filter/allow/tru
 
 ```bash
 # View plugin logs (systemd)
-sudo journalctl -u i2p-network-plugin -f
+sudo journalctl -u go-docker-network-i2p -f
 
 # View plugin logs (manual run)
-./bin/i2p-network-plugin -debug 2>&1 | tee plugin.log
+./bin/go-docker-network-i2p -debug 2>&1 | tee plugin.log
 
 # Filter specific events
-sudo journalctl -u i2p-network-plugin | grep "TRAFFIC BLOCK"
-sudo journalctl -u i2p-network-plugin | grep "Service exposed"
+sudo journalctl -u go-docker-network-i2p | grep "TRAFFIC BLOCK"
+sudo journalctl -u go-docker-network-i2p | grep "Service exposed"
 ```
 
 ### Container Network Status
@@ -537,14 +537,14 @@ docker exec container-name cat /proc/net/tcp | grep "00000000:1080"
 
 ```bash
 # Monitor I2P traffic patterns
-sudo journalctl -u i2p-network-plugin | grep "TRAFFIC" | tail -50
+sudo journalctl -u go-docker-network-i2p | grep "TRAFFIC" | tail -50
 
 # Analyze blocked connections
-sudo journalctl -u i2p-network-plugin | grep "TRAFFIC BLOCK" | \
+sudo journalctl -u go-docker-network-i2p | grep "TRAFFIC BLOCK" | \
   awk '{print $NF}' | sort | uniq -c | sort -nr
 
 # Monitor service exposures
-sudo journalctl -u i2p-network-plugin | grep "Service exposed" | \
+sudo journalctl -u go-docker-network-i2p | grep "Service exposed" | \
   grep -o "[a-z0-9]*\.b32\.i2p" | sort | uniq
 ```
 

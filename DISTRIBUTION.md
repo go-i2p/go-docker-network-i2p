@@ -33,12 +33,12 @@ make docker-run
 
 # Or manually:
 docker run -d \
-  --name i2p-network-plugin \
+  --name go-docker-network-i2p \
   --privileged \
   --network host \
   -v /run/docker/plugins:/run/docker/plugins \
-  -v /var/lib/i2p-network-plugin:/var/lib/i2p-network-plugin \
-  go-i2p/i2p-network-plugin:latest
+  -v /var/lib/go-docker-network-i2p:/var/lib/go-docker-network-i2p \
+  go-i2p/go-docker-network-i2p:latest
 ```
 
 **Note**: The container requires:
@@ -62,16 +62,16 @@ make docker-push
 make release-artifacts
 
 # This creates in dist/:
-# - i2p-network-plugin-VERSION-linux-amd64 (binary)
-# - i2p-network-plugin-VERSION-linux-amd64.sha256 (checksum)
-# - i2p-network-plugin-VERSION-linux-amd64.tar.gz (archive)
+# - go-docker-network-i2p-VERSION-linux-amd64 (binary)
+# - go-docker-network-i2p-VERSION-linux-amd64.sha256 (checksum)
+# - go-docker-network-i2p-VERSION-linux-amd64.tar.gz (archive)
 ```
 
 ### Installing from Binary
 
 ```bash
 # Extract tarball
-tar xzf i2p-network-plugin-VERSION-linux-amd64.tar.gz
+tar xzf go-docker-network-i2p-VERSION-linux-amd64.tar.gz
 
 # Build the plugin
 make build
@@ -101,7 +101,7 @@ sudo bash scripts/install.sh
 Creates:
 - Binary installation in `/usr/local/bin/`
 - Plugin socket directory `/run/docker/plugins/`
-- Data directory `/var/lib/i2p-network-plugin/`
+- Data directory `/var/lib/go-docker-network-i2p/`
 - Systemd service for automatic startup
 
 **Binary-Only Installation** (no systemd):
@@ -116,7 +116,7 @@ sudo bash scripts/install.sh --uninstall
 
 ### Systemd Service
 
-The installation creates a systemd service (`i2p-network-plugin.service`) that:
+The installation creates a systemd service (`go-docker-network-i2p.service`) that:
 - Starts automatically on boot
 - Restarts on failure
 - Logs to journalctl
@@ -124,12 +124,12 @@ The installation creates a systemd service (`i2p-network-plugin.service`) that:
 
 View service status:
 ```bash
-sudo systemctl status i2p-network-plugin
+sudo systemctl status go-docker-network-i2p
 ```
 
 View logs:
 ```bash
-sudo journalctl -u i2p-network-plugin -f
+sudo journalctl -u go-docker-network-i2p -f
 ```
 
 ## Release Process
@@ -161,7 +161,7 @@ The build system uses git tags for versioning:
 
 Version is embedded in the binary at build time:
 ```bash
-./bin/i2p-network-plugin -version
+./bin/go-docker-network-i2p -version
 ```
 
 ## Build Configuration
@@ -221,7 +221,7 @@ Before creating a release:
 - Signed releases recommended (GPG signatures)
 - Verify checksums before installation:
   ```bash
-  sha256sum -c i2p-network-plugin-VERSION-linux-amd64.sha256
+  sha256sum -c go-docker-network-i2p-VERSION-linux-amd64.sha256
   ```
 
 ### Installation Security
@@ -269,7 +269,7 @@ Solution: Install I2P router and enable SAM bridge on localhost:7656
 
 For distribution-related issues:
 - Check [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for common problems
-- Review installation logs: `journalctl -u i2p-network-plugin`
+- Review installation logs: `journalctl -u go-docker-network-i2p`
 - File an issue on GitHub with distribution details
 
 ## Future Improvements

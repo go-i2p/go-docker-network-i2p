@@ -3,7 +3,7 @@
 .PHONY: all build test clean install uninstall fmt vet lint help docker-build docker-push release
 
 # Build variables
-BINARY_NAME := i2p-network-plugin
+BINARY_NAME := go-docker-network-i2p
 PKG := github.com/go-i2p/go-docker-network-i2p
 CMD_DIR := ./cmd/$(BINARY_NAME)
 BUILD_DIR := ./bin
@@ -25,7 +25,7 @@ PLUGIN_TAG := latest
 PLUGIN_DIR := ./plugin
 
 # Docker image variables
-DOCKER_IMAGE := go-i2p/i2p-network-plugin
+DOCKER_IMAGE := go-i2p/go-docker-network-i2p
 DOCKER_TAG := $(VERSION)
 DOCKER_LATEST := $(DOCKER_IMAGE):latest
 
@@ -116,20 +116,20 @@ docker-push: docker-build ## Push Docker image to registry
 docker-run: docker-build ## Run the plugin in a Docker container
 	@echo "Running plugin in Docker container..."
 	docker run -d \
-		--name i2p-network-plugin \
+		--name go-docker-network-i2p \
 		--privileged \
 		--network host \
 		-v /run/docker/plugins:/run/docker/plugins \
-		-v /var/lib/i2p-network-plugin:/var/lib/i2p-network-plugin \
+		-v /var/lib/go-docker-network-i2p:/var/lib/go-docker-network-i2p \
 		$(DOCKER_IMAGE):$(DOCKER_TAG)
 
 docker-stop: ## Stop and remove plugin container
 	@echo "Stopping plugin container..."
-	docker stop i2p-network-plugin || true
-	docker rm i2p-network-plugin || true
+	docker stop go-docker-network-i2p || true
+	docker rm go-docker-network-i2p || true
 
 docker-logs: ## View plugin container logs
-	docker logs -f i2p-network-plugin
+	docker logs -f go-docker-network-i2p
 
 ##@ Release Targets
 

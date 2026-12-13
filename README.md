@@ -37,11 +37,11 @@ cd go-docker-network-i2p
 make build
 
 # Install plugin
-sudo cp bin/i2p-network-plugin /usr/local/bin/
+sudo cp bin/go-docker-network-i2p /usr/local/bin/
 sudo mkdir -p /run/docker/plugins
 
 # Start plugin daemon (uses default socket path)
-sudo i2p-network-plugin
+sudo go-docker-network-i2p
 ```
 
 ### Basic Usage
@@ -61,10 +61,10 @@ docker inspect anonymous-web | jq -r '.NetworkSettings.Networks[].com.i2p.servic
 
 # Alternative: check plugin logs
 # If running plugin as system daemon (default installation):
-sudo journalctl -u i2p-network-plugin | grep "exposed as"
+sudo journalctl -u go-docker-network-i2p | grep "exposed as"
 
 # If running plugin as Docker container (via make docker-run):
-docker logs i2p-network-plugin 2>&1 | grep "exposed as"
+docker logs go-docker-network-i2p 2>&1 | grep "exposed as"
 ```
 
 ## Documentation
@@ -101,10 +101,10 @@ Service addresses are also logged when containers start:
 
 ```bash
 # For system daemon installations:
-sudo journalctl -u i2p-network-plugin | grep "exposed as"
+sudo journalctl -u go-docker-network-i2p | grep "exposed as"
 
 # For Docker container installations:
-docker logs i2p-network-plugin 2>&1 | grep "exposed as"
+docker logs go-docker-network-i2p 2>&1 | grep "exposed as"
 ```
 
 **Note**: Log-based retrieval is less reliable for automation as logs may rotate or be unavailable. Use `docker inspect` for scripts and programmatic access.
@@ -129,7 +129,7 @@ Sub-sessions:                Sub-sessions:                Sub-sessions:
 ### Key Components
 
 ```
-cmd/i2p-network-plugin/    # Main plugin executable
+cmd/go-docker-network-i2p/    # Main plugin executable
 pkg/plugin/                # Docker network plugin implementation (CNM)
 pkg/i2p/                   # I2P SAM client and tunnel management
 pkg/proxy/                 # Traffic interception and proxying
