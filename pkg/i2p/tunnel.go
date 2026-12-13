@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"sync"
 	"time"
 
 	sam3 "github.com/go-i2p/go-sam-go"
@@ -149,6 +150,12 @@ type Tunnel struct {
 //  3. Additional tunnels -> Create sub-sessions from primary session
 //  4. Container stops -> Clean up all sub-sessions, primary session, and SAM client
 type TunnelManager struct {
+	// mutex guards tunnels, containerSessions and containerSAMClients. The same
+	// TunnelManager instance is shared by the NetworkManager, the proxy/SOCKS
+	// layer and the service exposure manager, and their callers run on different
+	// goroutines (HTTP handlers vs. per-connection SOCKS goroutines), so all map
+	// access must be serialized.
+	mutex               sync.Mutex
 	samConfig           *SAMConfig                      // Template configuration for creating SAM clients
 	tunnels             map[string]*Tunnel              // Active tunnels by name
 	containerSessions   map[string]*sam3.PrimarySession // Primary sessions by container ID
@@ -193,13 +200,16 @@ func (tm *TunnelManager) CreateTunnel(config *TunnelConfig) (*Tunnel, error) {
 		return nil, fmt.Errorf("invalid tunnel configuration: %w", err)
 	}
 
+	tm.mutex.Lock()
+	defer tm.mutex.Unlock()
+
 	// Check if tunnel with this name already exists
 	if _, exists := tm.tunnels[config.Name]; exists {
 		return nil, fmt.Errorf("tunnel with name %s already exists", config.Name)
 	}
 
 	// Get or create container session (this will handle SAM client creation)
-	session, err := tm.GetOrCreateContainerSession(config.ContainerID)
+	session, err := tm.getOrCreateContainerSessionLocked(config.ContainerID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get container session: %w", err)
 	}
@@ -221,7 +231,7 @@ func (tm *TunnelManager) CreateTunnel(config *TunnelConfig) (*Tunnel, error) {
 			// Clean up container session if this was the first tunnel attempt
 			// This prevents orphaned sessions consuming resources
 			if isFirstTunnel {
-				if cleanupErr := tm.DestroyContainerSession(config.ContainerID); cleanupErr != nil {
+				if cleanupErr := tm.destroyContainerSessionLocked(config.ContainerID); cleanupErr != nil {
 					// Log cleanup error but return original error
 					log.Printf("Failed to cleanup container session after tunnel creation failure: %v", cleanupErr)
 				}
@@ -233,7 +243,7 @@ func (tm *TunnelManager) CreateTunnel(config *TunnelConfig) (*Tunnel, error) {
 			// Clean up container session if this was the first tunnel attempt
 			// This prevents orphaned sessions consuming resources
 			if isFirstTunnel {
-				if cleanupErr := tm.DestroyContainerSession(config.ContainerID); cleanupErr != nil {
+				if cleanupErr := tm.destroyContainerSessionLocked(config.ContainerID); cleanupErr != nil {
 					// Log cleanup error but return original error
 					log.Printf("Failed to cleanup container session after tunnel creation failure: %v", cleanupErr)
 				}
@@ -243,7 +253,7 @@ func (tm *TunnelManager) CreateTunnel(config *TunnelConfig) (*Tunnel, error) {
 	default:
 		// Clean up container session if this was the first tunnel attempt
 		if isFirstTunnel {
-			if cleanupErr := tm.DestroyContainerSession(config.ContainerID); cleanupErr != nil {
+			if cleanupErr := tm.destroyContainerSessionLocked(config.ContainerID); cleanupErr != nil {
 				log.Printf("Failed to cleanup container session after unknown tunnel type: %v", cleanupErr)
 			}
 		}
@@ -259,12 +269,18 @@ func (tm *TunnelManager) CreateTunnel(config *TunnelConfig) (*Tunnel, error) {
 
 // GetTunnel retrieves a tunnel by name.
 func (tm *TunnelManager) GetTunnel(name string) (*Tunnel, bool) {
+	tm.mutex.Lock()
+	defer tm.mutex.Unlock()
+
 	tunnel, exists := tm.tunnels[name]
 	return tunnel, exists
 }
 
 // ListTunnels returns a list of all tunnel names.
 func (tm *TunnelManager) ListTunnels() []string {
+	tm.mutex.Lock()
+	defer tm.mutex.Unlock()
+
 	var names []string
 	for name := range tm.tunnels {
 		names = append(names, name)
@@ -288,6 +304,14 @@ func (tm *TunnelManager) countContainerTunnels(containerID string) int {
 
 // DestroyTunnel removes and cleans up a tunnel.
 func (tm *TunnelManager) DestroyTunnel(name string) error {
+	tm.mutex.Lock()
+	defer tm.mutex.Unlock()
+
+	return tm.destroyTunnelLocked(name)
+}
+
+// destroyTunnelLocked removes a tunnel. The caller must hold tm.mutex.
+func (tm *TunnelManager) destroyTunnelLocked(name string) error {
 	tunnel, exists := tm.tunnels[name]
 	if !exists {
 		return fmt.Errorf("tunnel %s not found", name)
@@ -320,17 +344,20 @@ func (tm *TunnelManager) DestroyTunnel(name string) error {
 
 // DestroyAllTunnels removes and cleans up all tunnels.
 func (tm *TunnelManager) DestroyAllTunnels() error {
+	tm.mutex.Lock()
+	defer tm.mutex.Unlock()
+
 	var errors []error
 
 	for name := range tm.tunnels {
-		if err := tm.DestroyTunnel(name); err != nil {
+		if err := tm.destroyTunnelLocked(name); err != nil {
 			errors = append(errors, fmt.Errorf("failed to destroy tunnel %s: %w", name, err))
 		}
 	}
 
 	// Clean up all container sessions
 	for containerID := range tm.containerSessions {
-		if err := tm.DestroyContainerSession(containerID); err != nil {
+		if err := tm.destroyContainerSessionLocked(containerID); err != nil {
 			errors = append(errors, fmt.Errorf("failed to destroy container session %s: %w", containerID, err))
 		}
 	}
@@ -339,6 +366,37 @@ func (tm *TunnelManager) DestroyAllTunnels() error {
 		return fmt.Errorf("errors destroying tunnels: %v", errors)
 	}
 
+	return nil
+}
+
+// DestroyTunnelsForContainers destroys only the tunnels that belong to the
+// given container IDs, leaving tunnels owned by other containers (and other
+// networks sharing this TunnelManager) untouched.
+//
+// This is the scoped counterpart to DestroyAllTunnels and is used when a single
+// network is deleted: because one TunnelManager is shared across all networks,
+// a global teardown would tear down other networks' tunnels.
+func (tm *TunnelManager) DestroyTunnelsForContainers(containerIDs []string) error {
+	tm.mutex.Lock()
+	defer tm.mutex.Unlock()
+
+	wanted := make(map[string]bool, len(containerIDs))
+	for _, id := range containerIDs {
+		wanted[id] = true
+	}
+
+	var errors []error
+	for name, tunnel := range tm.tunnels {
+		if tunnel != nil && tunnel.config != nil && wanted[tunnel.config.ContainerID] {
+			if err := tm.destroyTunnelLocked(name); err != nil {
+				errors = append(errors, fmt.Errorf("failed to destroy tunnel %s: %w", name, err))
+			}
+		}
+	}
+
+	if len(errors) > 0 {
+		return fmt.Errorf("errors destroying tunnels: %v", errors)
+	}
 	return nil
 }
 
@@ -516,6 +574,15 @@ func (t *Tunnel) Dial(destination string) (net.Conn, error) {
 //   - Primary session is reused for all tunnels within the same container
 //   - Cleanup via DestroyContainerSession() when container is removed
 func (tm *TunnelManager) GetOrCreateContainerSession(containerID string) (*sam3.PrimarySession, error) {
+	tm.mutex.Lock()
+	defer tm.mutex.Unlock()
+
+	return tm.getOrCreateContainerSessionLocked(containerID)
+}
+
+// getOrCreateContainerSessionLocked is the lock-holding implementation of
+// GetOrCreateContainerSession. The caller must hold tm.mutex.
+func (tm *TunnelManager) getOrCreateContainerSessionLocked(containerID string) (*sam3.PrimarySession, error) {
 	// Check if we already have a session for this container
 	if session, exists := tm.containerSessions[containerID]; exists {
 		log.Printf("Reusing existing primary session for container %s", containerID)
@@ -577,6 +644,15 @@ func (tm *TunnelManager) GetOrCreateContainerSession(containerID string) (*sam3.
 //
 // This should be called when a container is removed to clean up I2P resources.
 func (tm *TunnelManager) DestroyContainerSession(containerID string) error {
+	tm.mutex.Lock()
+	defer tm.mutex.Unlock()
+
+	return tm.destroyContainerSessionLocked(containerID)
+}
+
+// destroyContainerSessionLocked is the lock-holding implementation of
+// DestroyContainerSession. The caller must hold tm.mutex.
+func (tm *TunnelManager) destroyContainerSessionLocked(containerID string) error {
 	session, exists := tm.containerSessions[containerID]
 
 	// Always attempt to clean up SAM client, even if session doesn't exist
@@ -610,6 +686,9 @@ func (tm *TunnelManager) DestroyContainerSession(containerID string) error {
 
 // ListContainerSessions returns a list of container IDs that have active sessions.
 func (tm *TunnelManager) ListContainerSessions() []string {
+	tm.mutex.Lock()
+	defer tm.mutex.Unlock()
+
 	var containerIDs []string
 	for containerID := range tm.containerSessions {
 		containerIDs = append(containerIDs, containerID)

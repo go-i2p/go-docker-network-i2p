@@ -82,7 +82,7 @@ func (p *Plugin) Start(ctx context.Context) error {
 	p.listener = listener
 
 	// Set socket permissions to allow Docker daemon access
-	if err := os.Chmod(p.sockPath, 0600); err != nil {
+	if err := os.Chmod(p.sockPath, 0o600); err != nil {
 		return fmt.Errorf("failed to set socket permissions: %w", err)
 	}
 

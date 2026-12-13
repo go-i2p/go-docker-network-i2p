@@ -724,7 +724,7 @@ func (pf *PortForwarder) Stop() error {
 // This method wraps the existing createExposure logic and is named
 // explicitly to distinguish it from IP-based exposures. It creates an I2P
 // server tunnel that allows external I2P users to access the container service.
-func (sem *ExposureManager) createI2PExposure(containerID string, networkID string, containerIP net.IP, port ExposedPort) (*Exposure, error) {
+func (sem *ExposureManager) createI2PExposure(containerID, networkID string, containerIP net.IP, port ExposedPort) (*Exposure, error) {
 	return sem.createExposure(containerID, networkID, containerIP, port)
 }
 
@@ -737,7 +737,7 @@ func (sem *ExposureManager) createI2PExposure(containerID string, networkID stri
 // The method routes each port to the appropriate exposure handler based on
 // its ExposureType field. If no ExposureType is specified, it defaults to
 // I2P exposure for backward compatibility.
-func (sem *ExposureManager) ExposeServices(containerID string, networkID string, containerIP net.IP, ports []ExposedPort) ([]*Exposure, error) {
+func (sem *ExposureManager) ExposeServices(containerID, networkID string, containerIP net.IP, ports []ExposedPort) ([]*Exposure, error) {
 	if containerID == "" {
 		return nil, fmt.Errorf("container ID cannot be empty")
 	}
@@ -788,7 +788,7 @@ func (sem *ExposureManager) ExposeServices(containerID string, networkID string,
 }
 
 // createExposure creates a single I2P service exposure.
-func (sem *ExposureManager) createExposure(containerID string, networkID string, containerIP net.IP, port ExposedPort) (*Exposure, error) {
+func (sem *ExposureManager) createExposure(containerID, networkID string, containerIP net.IP, port ExposedPort) (*Exposure, error) {
 	// Generate unique tunnel name
 	tunnelName := fmt.Sprintf("%s-%s-%d", containerID, port.ServiceName, port.ContainerPort)
 

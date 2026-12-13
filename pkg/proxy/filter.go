@@ -232,7 +232,7 @@ func (tf *TrafficFilter) RemoveFromBlocklist(destination string) {
 //
 // This method checks the destination against allowlist/blocklist rules and
 // returns the decision along with a reason for logging.
-func (tf *TrafficFilter) ShouldAllowConnection(destination string, protocol string) (bool, string) {
+func (tf *TrafficFilter) ShouldAllowConnection(destination, protocol string) (bool, string) {
 	tf.mutex.RLock()
 	defer tf.mutex.RUnlock()
 
@@ -291,7 +291,7 @@ func (tf *TrafficFilter) ShouldAllowConnection(destination string, protocol stri
 //
 // This method should be called when a connection completes to track
 // bandwidth usage and connection patterns.
-func (tf *TrafficFilter) LogConnection(source, destination string, protocol string, bytesTransferred int64) {
+func (tf *TrafficFilter) LogConnection(source, destination, protocol string, bytesTransferred int64) {
 	tf.mutex.Lock()
 	defer tf.mutex.Unlock()
 
@@ -367,6 +367,7 @@ func (tf *TrafficFilter) ClearStats() {
 	}
 	tf.stats.LogEntries = append(tf.stats.LogEntries, logEntry)
 } // GetAllowlist returns a copy of the current allowlist
+
 func (tf *TrafficFilter) GetAllowlist() []string {
 	tf.mutex.RLock()
 	defer tf.mutex.RUnlock()
@@ -389,6 +390,7 @@ func (tf *TrafficFilter) GetBlocklist() []string {
 	}
 	return result
 } // isValidI2PDestination validates that a destination follows I2P naming conventions.
+
 func (tf *TrafficFilter) isValidI2PDestination(destination string) bool {
 	// Allow wildcard patterns for allowlist/blocklist
 	if strings.Contains(destination, "*") {
